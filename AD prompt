@@ -1,0 +1,28 @@
+@workspace Act as a Senior Frontend Developer. We need to implement a UI-only logic change for the Jira ticket "Gang remediates RACF/FID PWD Desync". 
+
+**Context & Current State:**
+Currently, when a user changes their password, the UI calls the generic `setPassword` API for all accounts (AD, RACF, Fidelity) simultaneously in parallel (likely using `Promise.all`). The `setPassword` API is generic and relies on the passed `account` object. The API returns an `IN_PROGRESS` state with a `requestId` (or `taskId`), meaning we must poll a `getTaskStatus` API for the final result. 
+
+**Desired State:**
+Change the flow to be sequential for the first step:
+1. Identify the AD account.
+2. Call `setPassword` for AD *first*.
+3. Poll `getTaskStatus` using the returned task ID until it resolves to `SUCCESS` or `FAILED`.
+4. If AD returns `SUCCESS`, then fire the `setPassword` API calls for all other accounts (RACF, Fidelity) in parallel using `Promise.all()`.
+5. If AD returns `FAILED` or throws an error, halt the process immediately and trigger the existing generic error handling. Do NOT proceed to update RACF or Fidelity.
+
+**Your Task:**
+Please search the entire workspace to locate the relevant files and implement this flow. Specifically, you must locate and utilize the following:
+
+1. **The Orchestration File:** Find the file/component/service where the current parallel `setPassword` calls are made for all accounts.
+2. **The AD Identifier:** Search the environment config files (e.g., `config.js`, `.env`, or similar) to find the exact property (likely `sourceId` or `sourceName`) and its value that identifies the AD account. Use this to filter the accounts array to find the AD account.
+3. **The Polling Utility:** Search the codebase for existing polling or timeout utilities. Do NOT write a new timeout mechanism. If a utility exists (e.g., a `poll` function or custom hook), use it to poll `getTaskStatus`. 
+4. **The Error Handler:** Find the existing generic error message handler or toast notification function used in the password portal and call it if the AD update fails or times out.
+
+**Implementation Requirements:**
+- Wrap the entire orchestration in a `try/catch` block. Ensure that if the AD flow fails, the RACF/Fidelity calls are skipped, and the error is caught to trigger the generic error message.
+- Use `await` to ensure the AD process and its polling are completely finished before moving to the `Promise.all()` for the other accounts.
+- Extract the task ID from the `setPassword` response correctly (look at how the response object is structured in the existing `setPassword` function).
+- This is a UI-only change. Do NOT modify the underlying `setPassword` or `getTaskStatus` API definitions.
+
+Please show me the file paths you found, explain how you identified the AD source, and then generate the updated implementation code.
