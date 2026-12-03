@@ -26,3 +26,14 @@ Please search the entire workspace to locate the relevant files and implement th
 - This is a UI-only change. Do NOT modify the underlying `setPassword` or `getTaskStatus` API definitions.
 
 Please show me the file paths you found, explain how you identified the AD source, and then generate the updated implementation code.
+
+
+
+-------------
+
+As the code changes done. So verify like the below new logic on a high level is done:
+New Logic:
+		1. Send the password change request to Active Directory (AD) only.
+		2. Wait for the response/status.
+		3. Add a check: If the AD password change is successful, then send the request to RACF and Fidelity.
+		4. (Implicitly required) If AD fails, the process should stop, and the user should be notified.
