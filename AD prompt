@@ -37,3 +37,44 @@ New Logic:
 		2. Wait for the response/status.
 		3. Add a check: If the AD password change is successful, then send the request to RACF and Fidelity.
 		4. (Implicitly required) If AD fails, the process should stop, and the user should be notified.
+
+
+
+--------------
+
+@workspace Act as a Senior Frontend Developer. We previously implemented a sequential password update flow where the AD account is updated first, and RACF/Fidelity are only updated if AD succeeds. 
+
+Now, we need to implement the UI/UX changes for when the AD update FAILS, based on the new business requirements.
+
+**New Requirements:**
+1. **Redirection on Failure:** If the AD update fails during polling, do NOT show the generic "Oops, something went wrong" error on the form. Instead, construct a result payload and redirect the user to the "Password Change Status" page/component.
+2. **Status Mapping on Failure:** 
+   - The AD account must have a status of **'FAILED'**.
+   - All other accounts (RACF, Fidelity, etc.) must have a status of **'SKIPPED'** (do not mark them as 'SUCCESS' or 'FAILED' since their APIs were never called).
+3. **Specific Error Messaging:** Instead of a generic error, extract the specific error message from the AD failure response (e.g., "Invalid password. You cannot reuse any of your last four passwords") and pass it to the Status page to be displayed at the top.
+4. **Success Flow (No Change):** If AD succeeds and the subsequent Promise.all for RACF/Fidelity completes, redirect to the Status page showing their actual 'SUCCESS' or 'FAILED' statuses as it currently does.
+
+**Your Task:**
+Please search the workspace to locate the following:
+1. The orchestration file (where `setPassword` and `getTaskStatus` are called).
+2. The "Password Change Status" component (the UI that shows the table with Account Name, Source Type, Account Type, Change Status).
+3. The routing/navigation mechanism (e.g., `useNavigate`, `history.push`, or a custom router).
+
+Then, update the code with the following logic:
+
+**Step 1: Modify the Error Handling in the Orchestration Flow**
+- In the `catch` block (or where `isAdSuccess` evaluates to false), intercept the error.
+- Extract the specific error message from the API response if available. If not, fallback to a sensible default.
+- Create a `statusPayload` array. Map over the user's accounts. If the account is AD, set `status: 'FAILED'`. If it's another account, set `status: 'SKIPPED'`.
+- Trigger the navigation/redirect to the Status page, passing this `statusPayload` and the specific error message (e.g., via route state, context, or props).
+
+**Step 2: Update the "Password Change Status" Component**
+- Ensure it can receive and render the specific error message at the top of the page (replacing or augmenting the current red alert box).
+- Update the rendering logic for the table rows. If an account's status is `'SKIPPED'`, render a badge/label that says "Skipped" (e.g., a gray or yellow badge) instead of "Success" (green) or "Failed" (red).
+
+**Step 3: Update Success Flow**
+- Ensure that in the success flow (where all accounts update), the payload is still constructed correctly and passed to the Status page so the existing success behavior is not broken.
+
+Please show me the files you found and generate the updated code for both the orchestration logic and the Status component.
+
+
