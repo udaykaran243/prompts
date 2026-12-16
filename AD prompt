@@ -78,3 +78,25 @@ Then, update the code with the following logic:
 Please show me the files you found and generate the updated code for both the orchestration logic and the Status component.
 
 
+
+-------------------
+
+
+You can use this below prompt:
+@workspace In `src/components/PasswordChange/Messaging/PollingResultMessage.jsx`, we have an MR review comment regarding lines 70–71:
+
+```jsx
+if (adFailureReason) {
+  setErrorBody(adFailureReason);
+}
+Issue: If AD fails for a reason other than password history, this displays the raw Sailpoint error message to the user. We must NOT display raw Sailpoint errors to the end user. We must still log the raw error message for diagnostics, but only show a safe, user-friendly message in the UI.
+ 
+Required changes:
+1. Search the workspace for existing error constants/messages and logging utilities used in the password change module (e.g., PW_CHANGE_ERROR_BODY, PW_CHANGE_ERROR_TITLE, PW_CHANGE_TIMEOUT_TITLE, any password history message constant, and logger like logApiError or LoggerUtil).
+2. Do NOT pass adFailureReason directly to setErrorBody.
+3. Log the raw adFailureReason using the existing logger utility or console.error so it appears in the logs for debugging.
+4. Map the error:
+	• If adFailureReason indicates the password history violation (e.g., contains "history", "last 4 passwords", "constraint", or matches the known Sailpoint error string/code already used in this repo), set the error body to the friendly specific message: "Invalid password. You cannot reuse any of your last four passwords." (or the existing constant if defined).
+	• For all other AD failure reasons, set the error body to the existing generic error body constant (do not leak the raw reason).
+5. Ensure there is a default/generic body fallback if adFailureReason is empty or unrecognized. 
+Show me the diff/updated code for PollingResultMessage.jsx and any constants file you reference.
