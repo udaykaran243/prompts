@@ -1,0 +1,110 @@
+@workspace Act as a Senior React Developer. We need to complete the refactor for Jira ticket "[WIAM-23464] RACF/FID PWD Desync" in the Workforce Password Management Portal. 
+
+Your goal is to implement the exact architecture specified in our code review and technical design, reusing existing workspace utilities, Redux selectors, constants, and components wherever possible. Do NOT create duplicate helpers or constants if equivalents already exist.
+
+---
+
+### PHASE 1: DISCOVERY (DO THIS FIRST)
+Search the workspace and inspect these files and their callers/dependencies:
+1. `src/components/PasswordChange/SubmitPasswordChange.jsx`
+2. `src/components/PasswordChange/PasswordChangeResult.jsx` (or actual result/status page component)
+3. `src/components/PasswordChange/Messaging/PollingResultMessage.jsx`
+4. `src/utility/SubmissionUtility.jsx`
+5. `src/config/message/Messaging.jsx`
+6. `PollPasswordStatus` component and its props/callback interface
+7. Redux store/selectors holding password reset payload (`encryptedPw`/`encryptedPassword`, `identityId`, `publicKeyObj`, `jwtToken`)
+8. Existing helpers for: `isPrimaryAD`, `supportsPasswordReset`, `PolicyError` / password-history error detection, logger utility, performance tracking (`PERF`, `USAA_PERFORMANCE_TRACKING`), and `PasswordChangeForm` / `RetryPwChangeFailure` callers.
+
+Before editing, briefly list:
+- The exact file paths found
+- Existing helper/selector/constant names you will reuse
+- Whether `PollPasswordStatus` already supports an end-of-poll callback prop, or if it must be added
+
+---
+
+### PHASE 2: IMPLEMENTATION REQUIREMENTS
+
+#### 1. `src/config/message/Messaging.jsx` & `PollingResultMessage.jsx`
+- Remove any newly added AD-specific constants such as `AD_PW_CHANGE_FAILED_DEFAULT` and `AD_PW_CHANGE_TIMEOUT_MSSG`.
+- Reuse existing constants for AD timeouts and submission failures:
+  - On timeout: display `PW_CHANGE_TIMEOUT_TITLE` and `PW_CHANGE_ERROR_BODY`.
+  - On submission failure: display `PW_CHANGE_ERROR_TITLE` and `PW_CHANGE_ERROR_BODY`.
+- NEVER display raw Sailpoint API error messages directly in the UI. Log the raw error using the existing logger utility (`logApiError` / `LoggerUtil`).
+- For known password history / reuse policy failures, map to the friendly message: `"Invalid password. You cannot reuse any of your last four passwords."` (or existing constant if present). All other failures use `PW_CHANGE_ERROR_BODY`.
+- Result message and Return button must only act when nothing is polling (a pending account being marked polling prevents premature success/error before RACF/Fidelity have been tried).
+
+#### 2. `src/components/PasswordChange/SubmitPasswordChange.jsx`
+Split the submission logic into two exports:
+- `export const submitPasswordChangeRequests = (accountList, payload, retriesAllowed, jwt) => { ... }`
+  - Original parallel submission logic through `doSetPassword`.
+  - Retries failed submissions up to `passwordRetryMax`.
+  - Marks accounts that cannot be reset as `skipped`.
+- `export default async function submitPasswordChange(...)`
+  - Called by `PasswordChangeForm` and `RetryPwChangeFailure` (ensure both callers work with the updated behavior).
+  - Check for a primary AD account using existing `isPrimaryAD(account) && supportsPasswordReset(account)`.
+  - If NO primary AD account exists: behave exactly as before.
+  - If primary AD exists:
+    - Submit ONLY the AD account first (no polling in the interstitial).
+    - Return the list in original account order where:
+      - AD is a real submitted task result.
+      - Other resettable accounts become `{ ...account, pending: true }`.
+      - Non-resettable accounts become `{ ...account, skipped: true }`.
+    - If AD submission fails after retries (non-policy error): convert all pending accounts to `{ ...account, skipped: true }`.
+    - If SailPoint throws `PolicyError` (e.g., password reuse): rethrow so the form keeps the user on the page to choose another password.
+  - Interstitial must wait only for this single AD submit call, then immediately navigate to the Password Change Status page.
+
+#### 3. Create/Update Hook: `usePasswordChangeTasks` (e.g., `src/hooks/usePasswordChangeTasks.jsx`)
+Implement `usePasswordChangeTasks(pwResetTasks)` returning `{ tasks, pollingTasks, notifyEndOfPolling }`:
+- State:
+  - `tasks`: rows displayed in the status table.
+  - `pollingTasks`: per-account entries `{ accountId, polling, pollResult }`.
+  - `pendingHandledRef`: ref ensuring pending handling runs once.
+- Initial effect (on `pwResetTasks`):
+  - Reset `pendingHandledRef`.
+  - Copy `pwResetTasks` into `tasks`.
+  - Start performance tracking for tasks that already have a `taskId`.
+  - Build `pollingTasks` using `buildPollingTasks`.
+  - Every account with a `taskId` OR `pending: true` must have `polling: true`.
+- `notifyEndOfPolling(finishedTask, pollResult)`:
+  - Called whenever `PollPasswordStatus` reaches a final state for a row.
+  - Stop performance tracking for that task and update its `pollingTasks` entry (`polling: false`, `pollResult`).
+  - If `finishedTask` is the primary AD account, call `handleAdPrimaryFinished(pollResult)`.
+- `handleAdPrimaryFinished(pollResult)`:
+  - Exit if `pendingHandledRef.current` is already true or `getPendingTasks(tasks)` is empty.
+  - Set `pendingHandledRef.current = true`.
+  - If `pollResult === POLL_STATE_SUCCESS`:
+    - Get pending tasks via `getPendingTasks`.
+    - Call `submitPasswordChangeRequests` for ONLY pending accounts using `encryptedPw`, `identityId`, `publicKeyObj`, and `jwtToken` from Redux selectors (reuse existing selectors).
+    - If submission throws: log error and mark all pending accounts as `failed`.
+    - Start performance tracking for each returned result with a `taskId`.
+    - Merge submitted results into `tasks` via `mergeSubmittedTasks`.
+    - Prune `pollingTasks` via `removeUnpolledTasks`.
+  - On any other `pollResult` (failure/timeout):
+    - Convert pending tasks to `skipped` via `skipPendingTasks`.
+    - Prune `pollingTasks` via `removeUnpolledTasks`.
+- Pending accounts become normal tasks with a `taskId`, so the result page mounts `PollPasswordStatus` for them and they get standard polling, retry, and pw-history handling.
+
+#### 4. `src/components/PasswordChange/PasswordChangeResult.jsx`
+- Remove local task state, polling list state, and notify callback.
+- Use `usePasswordChangeTasks(pwResetTasks)` for `tasks`, `pollingTasks`, `notifyEndOfPolling`.
+- Render table status badges:
+  - `pending === true` -> Pending badge
+  - `skipped === true` -> Skipped badge
+  - `failed` -> Failed badge
+  - Otherwise -> mount `PollPasswordStatus` (wired to `notifyEndOfPolling`)
+- Pass `tasks` and `pollingTasks` to `PollingResultMessage`.
+- Preserve Return button logic (act only when nothing is polling) and existing screen-size handling.
+
+#### 5. `src/utility/SubmissionUtility.jsx`
+- Remove `pollPasswordChangeUntilComplete` and its imports (it only existed to poll AD inside the interstitial).
+- Ensure these 5 pure functions exist and are used (no React or API calls):
+  - `getPendingTasks(tasks)`: returns tasks with `pending === true`.
+  - `skipPendingTasks(tasks)`: turns pending tasks into `skipped: true`.
+  - `mergeSubmittedTasks(tasks, submittedResults)`: swaps each pending row with its submitted result matched by `accountId`.
+  - `buildPollingTasks(tasks)`: creates initial polling entries; every account with a `taskId` or `pending: true` gets `polling: true`.
+  - `removeUnpolledTasks(pollingTasks, tasks)`: keeps only entries for accounts that have a `taskId` or are still `pending`.
+
+---
+
+### PHASE 3: OUTPUT
+Provide the complete, updated code diffs/files for each affected file, ensuring imports, prop types, and existing conventions are respected. Note any file where an existing helper was reused instead of creating a new one.
